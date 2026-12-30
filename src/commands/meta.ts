@@ -1,6 +1,6 @@
 import type { Command } from '../bot/context.ts';
 import {
-  helpEmbed, infoEmbed, userEmbed, leaderboardEmbed,
+  helpEmbed, infoEmbed, userEmbed, leaderboardEmbed, parseLeaderboardType, LEADERBOARD_TYPES,
 } from '../ui/embeds.ts';
 
 const help: Command = {
@@ -39,10 +39,18 @@ const user: Command = {
 
 const leaderboard: Command = {
   name: 'leaderboard',
-  description: 'show leaderboard',
+  description: `show leaderboard (\`leaderboard [${LEADERBOARD_TYPES.join('|')}]\`)`,
   rateLimitMs: 10_000,
   run: async (ctx) => {
-    await ctx.send({ embeds: leaderboardEmbed(ctx.store) });
+    const rawType = ctx.args[0];
+    const type = parseLeaderboardType(rawType);
+    if (!type) {
+      await ctx.reply(
+        `Unknown leaderboard type \`${rawType ?? ''}\`. Valid types: ${LEADERBOARD_TYPES.map((t) => `\`${t}\``).join(', ')}.`,
+      );
+      return;
+    }
+    await ctx.send({ embeds: leaderboardEmbed(ctx.store, type) });
   },
 };
 

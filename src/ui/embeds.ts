@@ -91,9 +91,14 @@ export const inventoryEmbed = (store: Store, userId: string, prefix: string): Em
   });
 };
 
-export const userEmbed = (user: Readonly<User>, name: string): EmbedBuilder[] => {
+const accuracyPercent = (user: Readonly<User>): number | null => {
   const attempts = user.count + user.miscount;
-  const accuracy = attempts === 0 ? '—' : `${((100 * user.count) / attempts).toFixed(1)}%`;
+  return attempts === 0 ? null : (100 * user.count) / attempts;
+};
+
+export const userEmbed = (user: Readonly<User>, name: string): EmbedBuilder[] => {
+  const pct = accuracyPercent(user);
+  const accuracy = pct === null ? '—' : `${pct.toFixed(1)}%`;
   return buildEmbeds({
     title: name,
     description: `Statistics for ${name}.`,
@@ -163,20 +168,106 @@ export const infoEmbed = (store: Store): { embeds: EmbedBuilder[]; files: Attach
   return { embeds, files: [] };
 };
 
-export const leaderboardEmbed = (store: Store, prop: keyof User = 'wins'): EmbedBuilder[] => {
+export const LEADERBOARD_TYPES = ['wins', 'counts', 'accuracy', 'boss', 'mistakes', 'skins'] as const;
+export type LeaderboardType = (typeof LEADERBOARD_TYPES)[number];
+
+const LEADERBOARD_ALIASES = new Map<string, LeaderboardType>([
+  ['win', 'wins'],
+  ['wins', 'wins'],
+  ['count', 'counts'],
+  ['counts', 'counts'],
+  ['acc', 'accuracy'],
+  ['accuracy', 'accuracy'],
+  ['boss', 'boss'],
+  ['bosses', 'boss'],
+  ['mistake', 'mistakes'],
+  ['mistakes', 'mistakes'],
+  ['miscount', 'mistakes'],
+  ['miscounts', 'mistakes'],
+  ['skin', 'skins'],
+  ['skins', 'skins'],
+]);
+
+export const parseLeaderboardType = (raw?: string): LeaderboardType | null => {
+  if (raw === undefined) return 'wins';
+  return LEADERBOARD_ALIASES.get(raw.toLowerCase()) ?? null;
+};
+
+interface LeaderboardSpec {
+  description: string;
+  fieldName: string;
+  direction: 'asc' | 'desc';
+  score: (user: Readonly<User>) => number | null;
+  tieBreak?: (a: Readonly<User>, b: Readonly<User>) => number;
+  format: (score: number) => string;
+}
+
+const LEADERBOARDS: Record<LeaderboardType, LeaderboardSpec> = {
+  wins: {
+    description: 'wins',
+    fieldName: 'WINS',
+    direction: 'desc',
+    score: (u) => u.wins,
+    format: (s) => `${s}`,
+  },
+  counts: {
+    description: 'counts',
+    fieldName: 'COUNTS',
+    direction: 'desc',
+    score: (u) => u.count,
+    format: (s) => `${s}`,
+  },
+  accuracy: {
+    description: 'accuracy',
+    fieldName: 'ACCURACY',
+    direction: 'desc',
+    score: accuracyPercent,
+    tieBreak: (a, b) => b.count - a.count,
+    format: (s) => `${s.toFixed(1)}%`,
+  },
+  boss: {
+    description: 'bosses slain',
+    fieldName: 'BOSSES SLAIN',
+    direction: 'desc',
+    score: (u) => u.boss,
+    format: (s) => `${s}`,
+  },
+  mistakes: {
+    description: 'least mistakes',
+    fieldName: 'MISTAKES',
+    direction: 'asc',
+    score: (u) => u.miscount,
+    tieBreak: (a, b) => b.count - a.count,
+    format: (s) => `${s}`,
+  },
+  skins: {
+    description: 'skins owned',
+    fieldName: 'SKINS OWNED',
+    direction: 'desc',
+    score: (u) => Object.keys(u.reactions).length,
+    format: (s) => `${s}`,
+  },
+};
+
+export const leaderboardEmbed = (store: Store, type: LeaderboardType = 'wins'): EmbedBuilder[] => {
+  const spec = LEADERBOARDS[type];
   const rows = Object.entries(store.getAllUsers())
-    .map(([id, user]) => [id, user[prop]] as const)
-    .filter((row): row is readonly [string, number] => typeof row[1] === 'number')
-    .sort((a, b) => b[1] - a[1])
+    .map(([id, user]) => ({ id, user, score: spec.score(user) }))
+    .filter((row): row is { id: string; user: User; score: number } => row.score !== null)
+    .sort((a, b) => {
+      const primary = spec.direction === 'asc' ? a.score - b.score : b.score - a.score;
+      if (primary !== 0) return primary;
+      return spec.tieBreak ? spec.tieBreak(a.user, b.user) : 0;
+    })
     .slice(0, 5);
 
   const text = rows.length === 0
     ? '_No scores yet._'
-    : rows.map(([id, score], i) => `${i + 1}. ${userIdToMention(id)}: ${score}`).join('\n');
+    : rows.map(({ id, score }, i) => `${i + 1}. ${userIdToMention(id)}: ${spec.format(score)}`).join('\n');
 
   return buildEmbeds({
     title: 'Leaderboard',
-    description: `Leaderboard for ${prop}`,
-    fields: [{ name: String(prop).toUpperCase(), value: text, inline: false }],
+    description: `Leaderboard for ${spec.description}`,
+    fields: [{ name: spec.fieldName, value: text, inline: false }],
   });
 };
