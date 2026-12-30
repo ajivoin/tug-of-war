@@ -1,6 +1,9 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Message, MessageCreateOptions } from 'discord.js';
 import { getCommand, registry, parseArgs, helpEntries } from '../../src/commands/registry.ts';
+import { createStore } from '../../src/store/store.ts';
+import { createState } from '../../src/store/schema.ts';
 
 describe('parseArgs', () => {
   test('B8: strips the prefix instead of relying on substr coercion', () => {
@@ -69,5 +72,38 @@ describe('registry', () => {
     // _.debounce(equipFunction, true) passed `true` as the wait in ms, so equip
     // was never meaningfully rate-limited. Carried forward as no limit.
     assert.equal(getCommand('equip')?.rateLimitMs, undefined);
+  });
+
+  test('leaderboard command dispatches default, typed, and invalid args', async () => {
+    const cmd = getCommand('leaderboard');
+    assert.ok(cmd);
+
+    const store = createStore(createState());
+    store.ensureUser('u1');
+    store.incrementWins('u1');
+    store.incrementCount('u1');
+    store.incrementCount('u1');
+
+    const sent: MessageCreateOptions[] = [];
+    const replies: string[] = [];
+    const makeCtx = (args: string[]) => ({
+      message: {} as Message,
+      userId: 'u1',
+      args,
+      store,
+      prefix: 't?',
+      reply: async (content: string) => { replies.push(content); },
+      send: async (payload: MessageCreateOptions) => { sent.push(payload); },
+    });
+
+    await cmd.run(makeCtx([]));
+    await cmd.run(makeCtx(['counts']));
+    await cmd.run(makeCtx(['nope']));
+
+    assert.equal(sent.length, 2);
+    assert.match(JSON.stringify(sent[0]?.embeds?.[0] ?? ''), /WINS/);
+    assert.match(JSON.stringify(sent[1]?.embeds?.[0] ?? ''), /COUNTS/);
+    assert.equal(replies.length, 1);
+    assert.match(replies[0] ?? '', /Unknown leaderboard type `nope`/);
   });
 });
